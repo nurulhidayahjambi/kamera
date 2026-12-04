@@ -17,6 +17,7 @@
   video, #hasil { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
   video { transform:scaleX(-1); } /* pratinjau seperti cermin, foto yang dikirim tidak dicerminkan */
   #hasil { display:none; transform:scaleX(-1); }
+  #titip { display:none; position:absolute; inset:0; z-index:9; background:rgba(15,21,18,.96); padding:24px 20px; overflow:auto; } #titip.tampil { display:block; } #titip h1 { font-size:20px; margin:8px 0 12px; }
   #oval { position:absolute; left:50%; top:44%; width:62vmin; height:80vmin; transform:translate(-50%,-50%); border:3px dashed rgba(255,255,255,.85); border-radius:50%; pointer-events:none; box-shadow:0 0 0 200vmax rgba(0,0,0,.35); }
   #pesan { position:absolute; left:0; right:0; top:max(14px,env(safe-area-inset-top)); text-align:center; padding:0 16px; font-weight:600; text-shadow:0 1px 3px #000; }
   #bawah { padding:16px 16px max(18px,env(safe-area-inset-bottom)); display:flex; align-items:center; justify-content:space-between; gap:12px; background:var(--latar); }
@@ -57,6 +58,12 @@
     <div id="tunggu"><div id="putar" aria-hidden="true"></div><b>Menyalakan kamera depan…</b><small id="tungguKet"></small><button id="alih" type="button">Pakai kamera HP saja</button></div>
     <div id="pesan">Menyalakan kamera depan…</div>
     <div id="info"></div>
+    <div id="titip" role="dialog" aria-labelledby="titipJudul">
+      <h1 id="titipJudul">Foto Anda tersimpan di sini</h1>
+      <p id="titipKet">Aplikasi Presensi sempat ditutup HP (memori HP penuh), jadi fotonya belum sampai. <b>Absen belum tercatat.</b></p>
+      <p>Ketuk <b>Kembali ke aplikasi</b>, lalu ketuk <b>Absen</b>. Foto ini dipakai otomatis — tidak perlu memotret lagi (berlaku 10 menit).</p>
+      <button id="kembali" class="tbl" type="button">Kembali ke aplikasi</button>
+    </div>
     <div id="izin" role="dialog" aria-labelledby="izinJudul">
       <div class="panah" aria-hidden="true" style="text-align:right">↗</div>
       <h1 id="izinJudul">Kamera belum diizinkan untuk halaman ini</h1>
@@ -96,6 +103,30 @@
     isi.nhj = 'kamera'; isi.v = 1; isi.id = q.id || '';
     try { pembuka.postMessage(isi, asal); return true; } catch (e) { return false; }
   }
+  // v5.3 (keluhan 4 Des: "sudah absen, ternyata belum tercatat"): bila HP menutup/memuat ulang tab aplikasi selama jendela kamera terbuka,
+  // postMessage tidak sampai tetapi tidak pernah galat. Aplikasi 1.9.12.20+ (t=1 di alamat) kini MENJAWAB "kamera-ok"; tanpa jawaban ±2,5 dtk
+  // foto disimpan di halaman ini (localStorage asal kamera, ≤ 10 menit) dan pegawai diarahkan kembali — aplikasi mengambilnya (ambil=1).
+  var pakaiTerima = q.t === '1', tTerima = null, KTITIP = 'nhj.fotoTitip', TITIP_MS = 10 * 60000;
+  function titipSimpan(isi) { try { localStorage.setItem(KTITIP, JSON.stringify({ isi: isi, t: Date.now() })); } catch (e) {} }
+  function titipAmbil() { try { var x = JSON.parse(localStorage.getItem(KTITIP) || 'null'); if (x && x.isi && Date.now() - x.t >= 0 && Date.now() - x.t < TITIP_MS) return x.isi; localStorage.removeItem(KTITIP); } catch (e) {} return null; }
+  function titipHapus() { try { localStorage.removeItem(KTITIP); } catch (e) {} }
+  // foto titipan yang sudah lewat 10 menit dibuang setiap kali halaman ini dibuka (foto tidak tertinggal di HP)
+  try { var x0 = JSON.parse(localStorage.getItem(KTITIP) || 'null'); if (x0 && !(Date.now() - x0.t >= 0 && Date.now() - x0.t < TITIP_MS)) titipHapus(); } catch (e) { titipHapus(); }
+  function kirimDenganTerima(isi) {
+    if (!pakaiTerima) { var ok0 = kirim(isi); if (ok0) { $('pesan').textContent = 'Foto terkirim ke aplikasi ✓'; tutup(); } return ok0; }
+    titipSimpan(isi); // disimpan LEBIH DULU: bila halaman ini ikut tertutup pun foto tidak hilang
+    if (!kirim(isi)) { tanpaJawaban(); return false; }
+    $('pesan').textContent = 'Mengirim foto ke aplikasi…';
+    clearTimeout(tTerima); tTerima = setTimeout(tanpaJawaban, 2500);
+    return true;
+  }
+  function tanpaJawaban() { tTerima = null; matikan(); $('pesan').textContent = ''; $('titip').classList.add('tampil'); }
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!asal || e.origin !== asal || !d || d.nhj !== 'kamera-ok' || d.id !== (q.id || '')) return;
+    clearTimeout(tTerima); tTerima = null; titipHapus();
+    $('titip').classList.remove('tampil'); $('pesan').textContent = 'Foto terkirim ke aplikasi ✓'; tutup();
+  });
   function matikan() { if (aliran) { aliran.getTracks().forEach(function (t) { t.stop(); }); aliran = null; } }
   // v5.2: sebelum menutup, minta Chrome kembali ke tab aplikasi (tab pembuka). Tanpa ini, Chrome Android kadang memilih tab lain
   // (banyak tab terbuka / tab aplikasi sempat ditidurkan). Dipanggil sesaat sesudah ketukan memotret, sehingga Chrome mengizinkannya.
@@ -116,7 +147,7 @@
     clearInterval(tTunggu); $('tunggu').classList.add('hilang'); $('pesan').textContent = ''; $('jepret').disabled = true; $('jepret').style.visibility = 'hidden';
     $('izin').classList.add('tampil');
     if (uji) $('pakaiHP').style.display = 'none';
-    info('Mode uji v5.2 · izin kamera belum diberikan');
+    info('Mode uji v5.3 · izin kamera belum diberikan');
     try {
       navigator.permissions.query({ name: 'camera' }).then(function (st) {
         // "prompt" = belum pernah ditolak permanen (mis. jendela izin tertutup): cukup Coba lagi lalu Izinkan
@@ -131,6 +162,18 @@
   $('cobaLagi').addEventListener('click', cobaLagi);
   $('pakaiHP').addEventListener('click', function () { if (kirim({ galat: 'izin' })) tutup(); });
 
+  $('kembali').addEventListener('click', function () { kembaliKeAplikasi(); window.close(); });
+  // v5.3: aplikasi yang dibuka kembali meminta foto tersimpan (ambil=1) — dikirim tanpa menyalakan kamera
+  if (q.ambil === '1' && !uji) {
+    var lama = titipAmbil();
+    if (lama) {
+      $('tunggu').classList.add('hilang');
+      if (lama.foto) { $('hasil').src = lama.foto; $('hasil').style.display = 'block'; video.style.display = 'none'; }
+      terkirim = true; lama.titip = 1; kirimDenganTerima(lama);
+      return;
+    }
+    $('pesan').textContent = 'Foto tadi sudah tidak tersimpan — silakan foto lagi.';
+  }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { gagal('tidak_didukung', 'Peramban ini belum mendukung kamera langsung.'); return; }
 
   // v3: hitungan waktu & jalan keluar bila kamera HP lama menyala (HP dengan memori terbatas)
@@ -151,7 +194,7 @@
       clearInterval(tTunggu); $('tunggu').classList.add('hilang');
       $('pesan').textContent = 'Posisikan wajah di dalam oval, lalu ketuk tombol putih — atau ketuk di mana saja pada layar';
       $('jepret').disabled = false;
-      info('Mode uji v5.2 · dibuka dari aplikasi: ' + (pembuka ? 'ya' : 'tidak') + ' · asal sah: ' + (asal ? 'ya' : 'tidak') + '\nHalaman siap ' + tMuat + ' ms · kamera menyala ' + (tKamera - tMuat) + ' ms sesudahnya · total ' + tKamera + ' ms · tersimpan di HP: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'ya' : 'belum'));
+      info('Mode uji v5.3 · dibuka dari aplikasi: ' + (pembuka ? 'ya' : 'tidak') + ' · asal sah: ' + (asal ? 'ya' : 'tidak') + '\nHalaman siap ' + tMuat + ' ms · kamera menyala ' + (tKamera - tMuat) + ' ms sesudahnya · total ' + tKamera + ' ms · tersimpan di HP: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'ya' : 'belum'));
     })
     .catch(function (e) {
       var n = e && e.name;
@@ -172,11 +215,11 @@
     $('hasil').src = foto; $('hasil').style.display = 'block'; video.style.display = 'none';
     matikan();
     terkirim = true;
-    var ok = kirim({ foto: foto, lebar: lebar, tinggi: tinggi, izin: q.izin === '1' ? 1 : 0, ms: { muat: tMuat, kamera: tKamera, jepret: tJepret, kirim: Math.round(performance.now()) }, mulai: t0 });
-    if (ok) { $('pesan').textContent = 'Foto terkirim ke aplikasi ✓'; tutup(); }
+    var ok = uji ? false : kirimDenganTerima({ foto: foto, lebar: lebar, tinggi: tinggi, izin: q.izin === '1' ? 1 : 0, ms: { muat: tMuat, kamera: tKamera, jepret: tJepret, kirim: Math.round(performance.now()) }, mulai: t0 });
+    if (ok || (!uji && pakaiTerima)) { /* ditangani kirimDenganTerima (✓ sesudah jawaban aplikasi, atau foto dititipkan) */ }
     else {
       $('pesan').textContent = uji ? 'Foto berhasil diambil ✓ (mode uji — tidak dikirim ke mana pun)' : 'Foto belum dapat dikembalikan ke aplikasi. Silakan tutup halaman ini dan absen seperti biasa.';
-      info('Mode uji v5.2 · halaman siap ' + tMuat + ' ms · kamera menyala ' + (tKamera - tMuat) + ' ms sesudahnya · total ' + tKamera + ' ms · tersimpan di HP: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'ya' : 'belum') + ' · ukuran foto ' + Math.round(foto.length * 0.75 / 1024) + ' KB (' + lebar + '×' + tinggi + ')');
+      info('Mode uji v5.3 · halaman siap ' + tMuat + ' ms · kamera menyala ' + (tKamera - tMuat) + ' ms sesudahnya · total ' + tKamera + ' ms · tersimpan di HP: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'ya' : 'belum') + ' · ukuran foto ' + Math.round(foto.length * 0.75 / 1024) + ' KB (' + lebar + '×' + tinggi + ')');
     }
   });
 
