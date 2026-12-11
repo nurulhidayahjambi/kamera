@@ -46,6 +46,10 @@
   #izin p { margin:0 0 14px; opacity:.9; font-size:15px; }
   #izin .tbl { display:block; width:100%; padding:14px 16px; margin:0 0 10px; font-weight:700; }
   #cobaLagi { background:#fff; color:#111; }
+  /* v5.4 (Dasbor 10 Des: terlempar ke tab lain 26×): HP yang sering terlempar → kembali ke aplikasi dengan satu ketukan */
+  #selesai { display:none; position:absolute; inset:0; z-index:10; background:rgba(15,21,18,.97); padding:24px 20px; text-align:center; flex-direction:column; align-items:center; justify-content:center; gap:16px; }
+  #selesai.tampil { display:flex; } #selesai h1 { font-size:22px; margin:0; } #selesai p { margin:0; opacity:.9; }
+  #keAplikasi { background:#fff; color:#111; padding:18px 22px; font-weight:700; font-size:18px; width:100%; max-width:420px; }
   #pakaiHP { background:transparent; color:var(--teks); box-shadow:inset 0 0 0 2px rgba(255,255,255,.5); }
 </style>
 </head>
@@ -63,6 +67,11 @@
       <p id="titipKet">Aplikasi Presensi sempat ditutup HP (memori HP penuh), jadi fotonya belum sampai. <b>Absen belum tercatat.</b></p>
       <p>Ketuk <b>Kembali ke aplikasi</b>, lalu ketuk <b>Absen</b>. Foto ini dipakai otomatis — tidak perlu memotret lagi (berlaku 10 menit).</p>
       <button id="kembali" class="tbl" type="button">Kembali ke aplikasi</button>
+    </div>
+    <div id="selesai" role="dialog" aria-labelledby="selesaiJudul">
+      <h1 id="selesaiJudul">✓ Foto terkirim ke aplikasi</h1>
+      <p>Ketuk tombol di bawah untuk kembali ke aplikasi Presensi.</p>
+      <button id="keAplikasi" type="button">Kembali ke aplikasi absen</button>
     </div>
     <div id="izin" role="dialog" aria-labelledby="izinJudul">
       <div class="panah" aria-hidden="true" style="text-align:right">↗</div>
@@ -97,6 +106,10 @@
   var uji = !pembuka || q.uji === '1';
   var $ = function (id) { return document.getElementById(id); };
   var video = $('video'), aliran = null, terkirim = false;
+  // v5.4: h=1 → mode hemat memori (HP yang pernah menutup aplikasi saat jendela kamera terbuka): kamera 480 px, 15 bingkai/dtk.
+  //       k=1 → HP yang sering terlempar ke tab lain: sesudah foto diterima, tab ditutup lewat KETUKAN pegawai (Chrome mematuhi
+  //             perpindahan ke tab aplikasi bila dipicu ketukan), bukan otomatis.
+  var hemat = q.h === '1', ketukKembali = q.k === '1', UKURAN = hemat ? 480 : 640;
 
   function kirim(isi) {
     if (!pembuka || !asal) return false;
@@ -125,8 +138,11 @@
     var d = e.data;
     if (!asal || e.origin !== asal || !d || d.nhj !== 'kamera-ok' || d.id !== (q.id || '')) return;
     clearTimeout(tTerima); tTerima = null; titipHapus();
-    $('titip').classList.remove('tampil'); $('pesan').textContent = 'Foto terkirim ke aplikasi ✓'; tutup();
+    $('titip').classList.remove('tampil'); $('pesan').textContent = 'Foto terkirim ke aplikasi ✓';
+    if (ketukKembali) { matikan(); $('selesai').classList.add('tampil'); setTimeout(function () { kembaliKeAplikasi(); window.close(); }, 30000); return; }
+    tutup();
   });
+  $('keAplikasi').addEventListener('click', function () { kembaliKeAplikasi(); window.close(); setTimeout(function () { kembaliKeAplikasi(); window.close(); }, 80); });
   function matikan() { if (aliran) { aliran.getTracks().forEach(function (t) { t.stop(); }); aliran = null; } }
   // v5.2: sebelum menutup, minta Chrome kembali ke tab aplikasi (tab pembuka). Tanpa ini, Chrome Android kadang memilih tab lain
   // (banyak tab terbuka / tab aplikasi sempat ditidurkan). Dipanggil sesaat sesudah ketukan memotret, sehingga Chrome mengizinkannya.
@@ -147,7 +163,7 @@
     clearInterval(tTunggu); $('tunggu').classList.add('hilang'); $('pesan').textContent = ''; $('jepret').disabled = true; $('jepret').style.visibility = 'hidden';
     $('izin').classList.add('tampil');
     if (uji) $('pakaiHP').style.display = 'none';
-    info('Mode uji v5.3 · izin kamera belum diberikan');
+    info('Mode uji v5.4 · izin kamera belum diberikan');
     try {
       navigator.permissions.query({ name: 'camera' }).then(function (st) {
         // "prompt" = belum pernah ditolak permanen (mis. jendela izin tertutup): cukup Coba lagi lalu Izinkan
@@ -184,7 +200,8 @@
   }, 500);
   $('alih').addEventListener('click', function () { clearInterval(tTunggu); if (kirim({ galat: 'lambat' })) tutup(); });
   // v3: cukup 640 piksel (foto akhir 480×640) — lebih ringan & lebih cepat menyala di HP dengan memori terbatas
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 640 } }, audio: false })
+  // v5.4: mode hemat memori 480 piksel & 15 bingkai/dtk (foto akhir tetap 480 px lebar di aplikasi)
+  navigator.mediaDevices.getUserMedia({ video: hemat ? { facingMode: 'user', width: { ideal: UKURAN }, height: { ideal: UKURAN }, frameRate: { ideal: 15, max: 15 } } : { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 640 } }, audio: false })
     .then(function (s) {
       aliran = s; video.srcObject = s;
       return video.play();
@@ -194,7 +211,7 @@
       clearInterval(tTunggu); $('tunggu').classList.add('hilang');
       $('pesan').textContent = 'Posisikan wajah di dalam oval, lalu ketuk tombol putih — atau ketuk di mana saja pada layar';
       $('jepret').disabled = false;
-      info('Mode uji v5.3 · dibuka dari aplikasi: ' + (pembuka ? 'ya' : 'tidak') + ' · asal sah: ' + (asal ? 'ya' : 'tidak') + '\nHalaman siap ' + tMuat + ' ms · kamera menyala ' + (tKamera - tMuat) + ' ms sesudahnya · total ' + tKamera + ' ms · tersimpan di HP: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'ya' : 'belum'));
+      info('Mode uji v5.4' + (hemat ? ' · hemat memori' : '') + (ketukKembali ? ' · ketuk kembali' : '') + ' · dibuka dari aplikasi: ' + (pembuka ? 'ya' : 'tidak') + ' · asal sah: ' + (asal ? 'ya' : 'tidak') + '\nHalaman siap ' + tMuat + ' ms · kamera menyala ' + (tKamera - tMuat) + ' ms sesudahnya · total ' + tKamera + ' ms · tersimpan di HP: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'ya' : 'belum'));
     })
     .catch(function (e) {
       var n = e && e.name;
@@ -208,18 +225,18 @@
   $('jepret').addEventListener('click', function () {
     if (terkirim || !video.videoWidth) return;
     var tJepret = Math.round(performance.now());
-    var w = video.videoWidth, h = video.videoHeight, lebar = Math.min(640, w), tinggi = Math.round(h * lebar / w);
+    var w = video.videoWidth, h = video.videoHeight, lebar = Math.min(UKURAN, w), tinggi = Math.round(h * lebar / w);
     var c = document.createElement('canvas'); c.width = lebar; c.height = tinggi;
     c.getContext('2d').drawImage(video, 0, 0, lebar, tinggi);
-    var foto = c.toDataURL('image/jpeg', 0.82);
+    var foto = c.toDataURL('image/jpeg', 0.82); c.width = c.height = 0; // v5.4: kanvas dilepas segera
     $('hasil').src = foto; $('hasil').style.display = 'block'; video.style.display = 'none';
     matikan();
     terkirim = true;
-    var ok = uji ? false : kirimDenganTerima({ foto: foto, lebar: lebar, tinggi: tinggi, izin: q.izin === '1' ? 1 : 0, ms: { muat: tMuat, kamera: tKamera, jepret: tJepret, kirim: Math.round(performance.now()) }, mulai: t0 });
+    var ok = uji ? false : kirimDenganTerima({ foto: foto, lebar: lebar, tinggi: tinggi, izin: q.izin === '1' ? 1 : 0, ms: { muat: tMuat, kamera: tKamera, jepret: tJepret, kirim: Math.round(performance.now()) }, mulai: t0, hemat: hemat ? 1 : 0, ketuk: ketukKembali ? 1 : 0 });
     if (ok || (!uji && pakaiTerima)) { /* ditangani kirimDenganTerima (✓ sesudah jawaban aplikasi, atau foto dititipkan) */ }
     else {
       $('pesan').textContent = uji ? 'Foto berhasil diambil ✓ (mode uji — tidak dikirim ke mana pun)' : 'Foto belum dapat dikembalikan ke aplikasi. Silakan tutup halaman ini dan absen seperti biasa.';
-      info('Mode uji v5.3 · halaman siap ' + tMuat + ' ms · kamera menyala ' + (tKamera - tMuat) + ' ms sesudahnya · total ' + tKamera + ' ms · tersimpan di HP: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'ya' : 'belum') + ' · ukuran foto ' + Math.round(foto.length * 0.75 / 1024) + ' KB (' + lebar + '×' + tinggi + ')');
+      info('Mode uji v5.4 · halaman siap ' + tMuat + ' ms · kamera menyala ' + (tKamera - tMuat) + ' ms sesudahnya · total ' + tKamera + ' ms · tersimpan di HP: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'ya' : 'belum') + ' · ukuran foto ' + Math.round(foto.length * 0.75 / 1024) + ' KB (' + lebar + '×' + tinggi + ')');
     }
   });
 
